@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Blog Bot Every Day
+
+[Timer]
+OnCalendar=*-*-* 08:10:00
+Persistent=true
+Unit=blog-bot.service
+
+[Install]
+WantedBy=timers.target
+

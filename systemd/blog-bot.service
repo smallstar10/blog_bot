@@ -1,0 +1,9 @@
+[Unit]
+Description=Daily Naver Blog Bot Run
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/home/hyeonbin/blog_bot/run_daily.sh
+WorkingDirectory=/home/hyeonbin/blog_bot
+

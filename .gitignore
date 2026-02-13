@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+
+# Secrets/env
+.env
+.env.*
+!.env.blog_bot.example
+
+# Runtime artifacts
+*.log
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.gif
+*.swp
+*.save
+
+# OS/editor
+.DS_Store
+.vscode/
+
+# Data/cache
+assets/images/
+data/
+
+# Temporary backups
+_backup_*/
