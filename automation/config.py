@@ -36,6 +36,26 @@ class AppConfig:
     gemini_model: str = "gemini-2.5-flash"
     use_web_image_fallback: bool = True
     web_image_dir: str = "/home/hyeonbin/blog_bot/assets/images/web"
+    topic_realtime_only: bool = True
+    topic_dedup_window: int = 60
+    topic_similarity_threshold: float = 0.65
+    topic_domains: str = "생활,경제,건강,커리어,여행,문화,테크,스포츠"
+    topic_source_google_trends: bool = True
+    topic_source_google_news: bool = True
+    topic_source_naver_ranking: bool = True
+    topic_fetch_retry: int = 3
+    topic_fetch_backoff_sec: int = 20
+    style_benchmark_enabled: bool = True
+    style_benchmark_every_cycles: int = 3
+    style_state_path: str = "/home/hyeonbin/blog_bot/data/style_cycle_state.json"
+    style_benchmark_sample_count: int = 5
+    topic_dedup_full_history: bool = True
+    topic_similarity_threshold_archive: float = 0.78
+    internal_link_count: int = 2
+    cta_youtube_url: str = ""
+    cta_template_url: str = ""
+    cta_contact_url: str = ""
+    category_map: str = "생활:생활,경제:경제,건강:건강,커리어:커리어,여행:여행,문화:문화,테크:IT,스포츠:스포츠"
 
     @property
     def google_api_key(self) -> str:
@@ -118,4 +138,76 @@ def load_config() -> AppConfig:
     env_web_dir = os.getenv("WEB_IMAGE_DIR", "").strip()
     if env_web_dir:
         cfg.web_image_dir = env_web_dir
+    env_realtime_only = os.getenv("TOPIC_REALTIME_ONLY", "").strip().lower()
+    if env_realtime_only in {"1", "true", "yes"}:
+        cfg.topic_realtime_only = True
+    if env_realtime_only in {"0", "false", "no"}:
+        cfg.topic_realtime_only = False
+    env_dedup_window = os.getenv("TOPIC_DEDUP_WINDOW", "").strip()
+    if env_dedup_window.isdigit():
+        cfg.topic_dedup_window = max(10, int(env_dedup_window))
+    env_sim = os.getenv("TOPIC_SIMILARITY_THRESHOLD", "").strip()
+    if env_sim:
+        try:
+            cfg.topic_similarity_threshold = min(0.95, max(0.30, float(env_sim)))
+        except ValueError:
+            pass
+    env_topic_domains = os.getenv("TOPIC_DOMAINS", "").strip()
+    if env_topic_domains:
+        cfg.topic_domains = env_topic_domains
+    env_src_trends = os.getenv("TOPIC_SOURCE_GOOGLE_TRENDS", "").strip().lower()
+    if env_src_trends in {"1", "true", "yes"}:
+        cfg.topic_source_google_trends = True
+    if env_src_trends in {"0", "false", "no"}:
+        cfg.topic_source_google_trends = False
+    env_src_news = os.getenv("TOPIC_SOURCE_GOOGLE_NEWS", "").strip().lower()
+    if env_src_news in {"1", "true", "yes"}:
+        cfg.topic_source_google_news = True
+    if env_src_news in {"0", "false", "no"}:
+        cfg.topic_source_google_news = False
+    env_src_naver = os.getenv("TOPIC_SOURCE_NAVER_RANKING", "").strip().lower()
+    if env_src_naver in {"1", "true", "yes"}:
+        cfg.topic_source_naver_ranking = True
+    if env_src_naver in {"0", "false", "no"}:
+        cfg.topic_source_naver_ranking = False
+    env_fetch_retry = os.getenv("TOPIC_FETCH_RETRY", "").strip()
+    if env_fetch_retry.isdigit():
+        cfg.topic_fetch_retry = max(1, int(env_fetch_retry))
+    env_backoff = os.getenv("TOPIC_FETCH_BACKOFF_SEC", "").strip()
+    if env_backoff.isdigit():
+        cfg.topic_fetch_backoff_sec = max(1, int(env_backoff))
+    env_style_benchmark = os.getenv("STYLE_BENCHMARK_ENABLED", "").strip().lower()
+    if env_style_benchmark in {"1", "true", "yes"}:
+        cfg.style_benchmark_enabled = True
+    if env_style_benchmark in {"0", "false", "no"}:
+        cfg.style_benchmark_enabled = False
+    env_style_every = os.getenv("STYLE_BENCHMARK_EVERY_CYCLES", "").strip()
+    if env_style_every.isdigit():
+        cfg.style_benchmark_every_cycles = max(1, int(env_style_every))
+    env_style_state = os.getenv("STYLE_STATE_PATH", "").strip()
+    if env_style_state:
+        cfg.style_state_path = env_style_state
+    env_style_sample = os.getenv("STYLE_BENCHMARK_SAMPLE_COUNT", "").strip()
+    if env_style_sample.isdigit():
+        cfg.style_benchmark_sample_count = max(1, int(env_style_sample))
+    env_dedup_full = os.getenv("TOPIC_DEDUP_FULL_HISTORY", "").strip().lower()
+    if env_dedup_full in {"1", "true", "yes"}:
+        cfg.topic_dedup_full_history = True
+    if env_dedup_full in {"0", "false", "no"}:
+        cfg.topic_dedup_full_history = False
+    env_archive_sim = os.getenv("TOPIC_SIMILARITY_THRESHOLD_ARCHIVE", "").strip()
+    if env_archive_sim:
+        try:
+            cfg.topic_similarity_threshold_archive = min(0.98, max(0.40, float(env_archive_sim)))
+        except ValueError:
+            pass
+    env_internal_link_count = os.getenv("INTERNAL_LINK_COUNT", "").strip()
+    if env_internal_link_count.isdigit():
+        cfg.internal_link_count = max(0, int(env_internal_link_count))
+    cfg.cta_youtube_url = os.getenv("CTA_YOUTUBE_URL", "").strip()
+    cfg.cta_template_url = os.getenv("CTA_TEMPLATE_URL", "").strip()
+    cfg.cta_contact_url = os.getenv("CTA_CONTACT_URL", "").strip()
+    env_category_map = os.getenv("CATEGORY_MAP", "").strip()
+    if env_category_map:
+        cfg.category_map = env_category_map
     return cfg

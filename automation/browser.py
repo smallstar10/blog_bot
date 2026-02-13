@@ -201,7 +201,15 @@ def _chunk_text(text: str, chunk_size=350):
     return out
 
 
-def fill_title_body(driver, title_text, body_text, image_paths=None, insert_every=2):
+def fill_title_body(
+    driver,
+    title_text,
+    body_text,
+    image_paths=None,
+    insert_every=2,
+    internal_links=None,
+    cta_lines=None,
+):
     actions = ActionChains(driver)
     wait = WebDriverWait(driver, 20)
 
@@ -282,7 +290,30 @@ def fill_title_body(driver, title_text, body_text, image_paths=None, insert_ever
             actions.send_keys(Keys.ENTER).perform()
         actions.send_keys(Keys.ENTER).perform()
 
-    # 4) 고정 문구를 본문 마지막에 항상 추가
+    # 4) 내부 링크 섹션
+    if internal_links:
+        actions.send_keys(Keys.ENTER).perform()
+        actions.send_keys("함께 보면 좋은 글").perform()
+        actions.send_keys(Keys.ENTER).perform()
+        for i, item in enumerate(internal_links, start=1):
+            title = (item.get("title") or "").strip()
+            url = (item.get("url") or "").strip()
+            if not url:
+                continue
+            line = f"{i}. {title} - {url}" if title else f"{i}. {url}"
+            actions.send_keys(line).perform()
+            actions.send_keys(Keys.ENTER).perform()
+
+    # 5) CTA 섹션
+    if cta_lines:
+        actions.send_keys(Keys.ENTER).perform()
+        actions.send_keys("더 많은 자료 보기").perform()
+        actions.send_keys(Keys.ENTER).perform()
+        for line in cta_lines:
+            actions.send_keys(line).perform()
+            actions.send_keys(Keys.ENTER).perform()
+
+    # 6) 고정 문구를 본문 마지막에 항상 추가
     actions.send_keys("이 블로그 글은 AI 자동 봇에 의하여 작성되었습니다.").perform()
     actions.send_keys(Keys.ENTER).perform()
 
@@ -366,3 +397,43 @@ def click_final_publish_human(driver):
     ActionChains(driver).move_to_element(btn).pause(0.08).click().perform()
     time.sleep(1.2)
     return True
+
+
+def select_publish_category(driver, category_label: str):
+    label = (category_label or "").strip()
+    if not label:
+        return False
+    wait = WebDriverWait(driver, 8)
+    # 카테고리 선택 박스(현재값)를 열고 옵션 클릭 시도
+    open_candidates = [
+        (By.XPATH, "//*[contains(.,'카테고리')]/following::button[1]"),
+        (By.XPATH, "//*[contains(.,'카테고리')]/following::*[@role='button'][1]"),
+        (By.XPATH, "//button[contains(@aria-label,'카테고리')]"),
+    ]
+    opener = None
+    for by, sel in open_candidates:
+        try:
+            opener = wait.until(EC.element_to_be_clickable((by, sel)))
+            opener.click()
+            time.sleep(0.15)
+            break
+        except Exception:
+            opener = None
+    if not opener:
+        return False
+
+    option_xpaths = [
+        f"//li[normalize-space()='{label}']",
+        f"//button[normalize-space()='{label}']",
+        f"//*[contains(@role,'option') and normalize-space()='{label}']",
+        f"//*[contains(@class,'item') and normalize-space()='{label}']",
+    ]
+    for xp in option_xpaths:
+        try:
+            el = wait.until(EC.element_to_be_clickable((By.XPATH, xp)))
+            el.click()
+            time.sleep(0.2)
+            return True
+        except Exception:
+            pass
+    return False

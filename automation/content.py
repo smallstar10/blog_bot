@@ -10,8 +10,8 @@ from automation.config import AppConfig
 
 
 TITLE_CANDIDATES = [
-    "라즈베리파이 + 원격디버그 세션 점검 기록",
-    "라즈베리파이 포스팅 루틴 점검 기록",
+    "원격디버그 세션 점검 기록",
+    "포스팅 루틴 점검 기록",
     "네이버 블로그 작성 플로우 점검 메모",
 ]
 
@@ -90,6 +90,16 @@ def _call_generate_api(cfg: AppConfig, model: str, payload: dict, timeout_sec=No
     with urllib.request.urlopen(req, timeout=(timeout_sec or cfg.gemma_timeout_sec)) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     return data["candidates"][0]["content"]["parts"][0]["text"]
+
+
+def _read_http_error_body(e: urllib.error.HTTPError):
+    try:
+        body = e.read()
+        if isinstance(body, bytes):
+            return body.decode("utf-8", errors="ignore")
+        return str(body)
+    except Exception:
+        return ""
 
 
 def _expand_post_if_short(cfg: AppConfig, model: str, topic: str, title: str, body: str):
@@ -209,14 +219,25 @@ def _validate_post_relevance(topic: str, title: str, body: str):
         raise RuntimeError("주제 무관 키워드(라즈베리파이)가 본문에 포함됨")
 
 
-def generate_post_with_gemma(cfg: AppConfig, topic_context=None):
+def generate_post_with_gemma(cfg: AppConfig, topic_context=None, style_context=None):
     if not cfg.google_api_key:
         raise RuntimeError("GOOGLE_API_KEY 환경변수가 비어 있음")
 
     topic_context = topic_context or {}
+    style_context = style_context or {}
     daily_topic = topic_context.get("topic", "라즈베리파이로 일상 자동화 루틴 만들기")
     now = datetime.now()
     month_ref = f"{now.year}년 {now.month}월 기준"
+    style = style_context.get("style", {})
+    style_block = ""
+    if style:
+        style_block = (
+            "\n문체/포맷 가이드(벤치마크 기반):\n"
+            f"- 톤: {style.get('tone', '자연스러운 한국어')}\n"
+            f"- 글 구조: {style.get('format', '도입-본론-정리')}\n"
+            f"- 문장 스타일: {style.get('sentence', '짧고 명료한 문장 중심')}\n"
+            "- 주의: 외부 글의 문장/표현을 그대로 복제하지 말고, 구조만 참고해 독창적으로 작성.\n"
+        )
     headlines = topic_context.get("headlines", [])
     news_block = ""
     if headlines:
@@ -243,6 +264,7 @@ def generate_post_with_gemma(cfg: AppConfig, topic_context=None):
         "- 검색 키워드 3~5개를 자연스럽게 포함\n"
         "- 마지막에 짧은 정리 3줄\n"
         "금지: 'AI가 작성', '자동 생성', 광고성 과장 표현\n"
+        f"{style_block}"
         f"{news_block}"
     )
 
@@ -285,8 +307,20 @@ def generate_post_with_gemma(cfg: AppConfig, topic_context=None):
                 print("ℹ️ Gemini 2.5 Flash fallback 성공")
             return title, body
         except urllib.error.HTTPError as e:
-            last_error = RuntimeError(f"{provider} HTTP 오류(시도 {idx}/{len(sequence)}): {e.code}")
-            if 400 <= e.code < 500:
+            body = _read_http_error_body(e)
+            msg = f"{provider} HTTP 오류(시도 {idx}/{len(sequence)}): {e.code}"
+            if body:
+                msg += f" | {body[:180]}"
+            last_error = RuntimeError(msg)
+
+            # 429/403(쿼터) 또는 일시적 5xx는 다음 provider/재시도로 진행
+            transient_or_quota = (
+                e.code in {403, 408, 409, 429, 500, 502, 503, 504}
+                or "RESOURCE_EXHAUSTED" in body
+                or "quota" in body.lower()
+                or "rate" in body.lower()
+            )
+            if not transient_or_quota and 400 <= e.code < 500:
                 raise last_error from e
         except Exception as e:
             last_error = RuntimeError(f"{provider} 호출 실패(시도 {idx}/{len(sequence)}): {e}")
