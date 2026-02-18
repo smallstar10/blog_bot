@@ -1,12 +1,21 @@
 import time
 import random
+import json
+import os
 from datetime import datetime, timedelta
 
 from automation.config import load_config
 from automation.pipeline import run_blog_pipeline
+try:
+    from telegram_notify import notify
+except Exception:
+    notify = None
 
 
 RUN_HOURS = [8, 11, 15]
+BOT_NAME = "260213_blog"
+DAILY_TARGET = 3
+DAILY_STATE_PATH = "/home/hyeonbin/blog_bot/data/daily_completion_state.json"
 
 
 def _build_daily_slots(base_date):
@@ -44,6 +53,103 @@ def _wait_until_next_slot(schedule_cache):
     time.sleep(max(1, wait_sec))
 
 
+def _safe_notify(payload):
+    if notify is None:
+        print("⚠️ telegram_notify 모듈 로드 실패로 알림 스킵")
+        return
+    try:
+        notify(payload)
+    except Exception as e:
+        print("⚠️ 텔레그램 알림 실패:", repr(e))
+
+
+def _load_daily_state():
+    today = datetime.now().strftime("%Y-%m-%d")
+    default_state = {"date": today, "success_count": 0, "target_sent": False}
+    if not os.path.exists(DAILY_STATE_PATH):
+        return default_state
+    try:
+        with open(DAILY_STATE_PATH, "r", encoding="utf-8") as f:
+            state = json.load(f)
+    except Exception:
+        return default_state
+
+    if state.get("date") != today:
+        return default_state
+    if not isinstance(state.get("success_count"), int):
+        state["success_count"] = 0
+    if not isinstance(state.get("target_sent"), bool):
+        state["target_sent"] = False
+    return state
+
+
+def _save_daily_state(state):
+    os.makedirs(os.path.dirname(DAILY_STATE_PATH), exist_ok=True)
+    with open(DAILY_STATE_PATH, "w", encoding="utf-8") as f:
+        json.dump(state, f, ensure_ascii=False, indent=2)
+
+
+def _send_cycle_notification(cycle, started_at, result):
+    now = datetime.now()
+    job_id = f"{now.strftime('%Y%m%d')}-{cycle:03d}"
+    elapsed_s = round(time.time() - started_at, 2)
+    blog_url = result.get("url") or "https://blog.naver.com"
+    title = result.get("title") or result.get("topic") or "-"
+    pipeline_status = result.get("status", "unknown")
+
+    if pipeline_status == "success":
+        payload = {
+            "bot": BOT_NAME,
+            "status": "SUCCESS_PUBLISHED",
+            "job_id": job_id,
+            "title": title,
+            "url": blog_url,
+            "elapsed_s": elapsed_s,
+        }
+        _safe_notify(payload)
+
+        state = _load_daily_state()
+        state["success_count"] += 1
+        if state["success_count"] >= DAILY_TARGET and not state["target_sent"]:
+            _safe_notify(
+                {
+                    "bot": BOT_NAME,
+                    "status": "DAILY_TARGET_REACHED",
+                    "job_id": job_id,
+                    "date": state["date"],
+                    "count": state["success_count"],
+                    "url": blog_url,
+                }
+            )
+            state["target_sent"] = True
+        _save_daily_state(state)
+        return
+
+    if pipeline_status == "draft_only":
+        _safe_notify(
+            {
+                "bot": BOT_NAME,
+                "status": "SUCCESS_DRAFTED",
+                "job_id": job_id,
+                "title": title,
+                "url": blog_url,
+                "elapsed_s": elapsed_s,
+            }
+        )
+        return
+
+    _safe_notify(
+        {
+            "bot": BOT_NAME,
+            "status": "FAILED",
+            "job_id": job_id,
+            "step": pipeline_status,
+            "error": result.get("error", "-"),
+            "url": blog_url,
+        }
+    )
+
+
 def main():
     cfg = load_config()
     cycle = 0
@@ -51,13 +157,25 @@ def main():
     while True:
         _wait_until_next_slot(schedule_cache)
         cycle += 1
+        started_at = time.time()
         print(f"\n===== BLOG BOT CYCLE #{cycle} START =====")
         try:
-            run_blog_pipeline(cfg)
+            result = run_blog_pipeline(cfg) or {}
+            _send_cycle_notification(cycle, started_at, result)
         except KeyboardInterrupt:
             raise
         except Exception as e:
             print("❌ 사이클 실패:", repr(e))
+            _safe_notify(
+                {
+                    "bot": BOT_NAME,
+                    "status": "FAILED",
+                    "job_id": f"{datetime.now().strftime('%Y%m%d')}-{cycle:03d}",
+                    "step": "run_blog_pipeline",
+                    "error": repr(e),
+                    "url": f"https://blog.naver.com/{cfg.naver_id}",
+                }
+            )
         print(f"===== BLOG BOT CYCLE #{cycle} END =====")
         time.sleep(1)
 

@@ -1,0 +1,19 @@
+[Unit]
+Description=260213 Blog Bot with Telegram notify
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/hyeonbin/blog_bot
+ExecStart=/home/hyeonbin/blog_bot/venv/bin/python /home/hyeonbin/blog_bot/16_blog_start.py
+Restart=on-failure
+RestartSec=5
+
+# blog bot env
+EnvironmentFile=/home/hyeonbin/blog_bot/.env.blog_bot
+# telegram secret env
+EnvironmentFile=/etc/260213_blog/telegram.env
+
+[Install]
+WantedBy=multi-user.target

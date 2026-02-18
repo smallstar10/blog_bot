@@ -21,14 +21,26 @@ from automation.content import generate_post_with_gemma
 from automation.image_gen import generate_images_for_topic
 from automation.naver_feed import fetch_recent_post_links
 from automation.openverse import fetch_openverse_images
+from automation.perf_loop import append_outcome, build_feedback_hint
 from automation.style_benchmark import build_style_context
-from automation.topics import build_daily_topic_context
+from automation.topics import build_daily_topic_context, classify_domain
 from automation.web_images import fetch_web_images_with_sources
 from automation.wikimedia import fetch_wikimedia_images
 
 
 REPORTS_CSV_PATH = "/home/hyeonbin/blog_bot/reports/stats.csv"
 PUBLISH_MAX_RETRY = 3
+
+
+def _detect_language_mode_from_topic(topic: str):
+    t = (topic or "").strip()
+    if not t:
+        return "ko"
+    has_korean = any("\uac00" <= ch <= "\ud7a3" for ch in t)
+    has_english = any(("a" <= ch.lower() <= "z") for ch in t)
+    if has_english and not has_korean:
+        return "en"
+    return "ko"
 
 
 def build_post_content(cfg: AppConfig, topic_context, style_context=None):
@@ -123,18 +135,51 @@ def _append_stats_row(row: dict):
         writer.writerow({k: row.get(k, "") for k in headers})
 
 
-def run_blog_pipeline(cfg: AppConfig):
+def run_blog_pipeline(cfg: AppConfig, forced_topic: str | None = None, progress_callback=None):
+    def _progress(msg: str):
+        if not progress_callback:
+            return
+        try:
+            progress_callback(msg)
+        except Exception:
+            pass
+
     stats = {
         "timestamp": datetime.now().isoformat(timespec="seconds"),
         "status": "started",
         "topic": "",
+        "title": "",
+        "url": f"https://blog.naver.com/{cfg.naver_id}",
         "domain": "",
         "publish_attempts": 0,
         "fail_code": "",
         "error": "",
         "screenshot": "",
     }
+    style_name = ""
+    body_len = 0
+    image_count = 0
+    source_mix = []
 
+    def _save_outcome():
+        append_outcome(
+            cfg,
+            {
+                "timestamp": stats.get("timestamp"),
+                "status": stats.get("status"),
+                "topic": stats.get("topic"),
+                "title": stats.get("title"),
+                "title_head": (stats.get("title") or "")[:16],
+                "domain": stats.get("domain"),
+                "style_name": style_name,
+                "body_len": body_len,
+                "image_count": image_count,
+                "source_mix": source_mix,
+                "fail_code": stats.get("fail_code"),
+            },
+        )
+
+    _progress("브라우저 연결 중...")
     driver = attach(cfg)
     keep_only_one_tab(driver)
 
@@ -143,32 +188,53 @@ def run_blog_pipeline(cfg: AppConfig):
     except Exception:
         pass
 
+    _progress("네이버 에디터 진입 중...")
     driver.get(f"https://blog.naver.com/{cfg.naver_id}?Redirect=Write")
     switch_to_mainframe(driver)
     wait_editor_ready(driver)
     close_popup(driver)
 
-    try:
-        topic_context = build_daily_topic_context(cfg)
-    except Exception as e:
-        print("❌ 주제 수집 실패로 사이클 스킵:", repr(e))
-        shot = "FAIL_topic_collection.png"
-        driver.save_screenshot(shot)
-        stats.update(
-            {
-                "status": "topic_fail",
-                "fail_code": "TOPIC_COLLECTION_FAILED",
-                "error": repr(e),
-                "screenshot": shot,
-            }
-        )
-        _append_stats_row(stats)
-        return
+    if forced_topic:
+        forced_topic = forced_topic.strip()
+        forced_lang = _detect_language_mode_from_topic(forced_topic)
+        topic_context = {
+            "topic": forced_topic,
+            "selected_domain": classify_domain(forced_topic),
+            "language_mode": forced_lang,
+            "candidates_count": 1,
+            "source_mix": ["telegram_manual"],
+            "rejection_stats": {},
+            "headlines": [],
+            "trend_headlines": [],
+        }
+    else:
+        _progress("실시간 주제 수집 중...")
+        try:
+            topic_context = build_daily_topic_context(cfg)
+        except Exception as e:
+            print("❌ 주제 수집 실패로 사이클 스킵:", repr(e))
+            shot = "FAIL_topic_collection.png"
+            driver.save_screenshot(shot)
+            stats.update(
+                {
+                    "status": "topic_fail",
+                    "fail_code": "TOPIC_COLLECTION_FAILED",
+                    "error": repr(e),
+                    "screenshot": shot,
+                }
+            )
+            _append_stats_row(stats)
+            _save_outcome()
+            return dict(stats)
+
+    topic_context["feedback_hint"] = build_feedback_hint(cfg)
 
     stats["topic"] = topic_context.get("topic", "")
     stats["domain"] = topic_context.get("selected_domain", "")
+    source_mix = topic_context.get("source_mix", [])
 
     print("🔥 오늘 주제:", topic_context.get("topic", ""))
+    _progress(f"주제 확정: {topic_context.get('topic', '')}")
     if topic_context.get("selected_domain"):
         print("🧭 선택 도메인:", topic_context.get("selected_domain"))
     if topic_context.get("candidates_count") is not None:
@@ -179,6 +245,7 @@ def run_blog_pipeline(cfg: AppConfig):
         print("🧹 필터 통계:", topic_context.get("rejection_stats"))
 
     style_context = build_style_context(cfg, topic_context)
+    style_name = (style_context.get("style") or {}).get("name", "")
     print(
         "🧪 스타일 벤치마크:",
         "ON" if style_context.get("benchmark_used") else "OFF",
@@ -189,6 +256,7 @@ def run_blog_pipeline(cfg: AppConfig):
     if style_context.get("signals"):
         print("📐 벤치마크 시그널:", style_context.get("signals"))
 
+    _progress("본문 생성(AI) 요청 중... 최대 3분 소요될 수 있어요.")
     try:
         title_text, body_text = build_post_content(cfg, topic_context, style_context=style_context)
     except Exception as e:
@@ -204,7 +272,11 @@ def run_blog_pipeline(cfg: AppConfig):
             }
         )
         _append_stats_row(stats)
-        return
+        _save_outcome()
+        return dict(stats)
+    stats["title"] = title_text
+    body_len = len(body_text or "")
+    _progress("이미지 수집/생성 중...")
     ai_images = generate_images_for_topic(cfg, topic_context.get("topic", ""))
     if ai_images:
         print("🧠 AI 이미지 생성 수:", len(ai_images))
@@ -232,6 +304,7 @@ def run_blog_pipeline(cfg: AppConfig):
 
     if not image_items:
         image_items.extend({"path": p, "caption": ""} for p in pick_post_images(cfg))
+    image_count = len(image_items)
 
     internal_links = []
     if cfg.internal_link_count > 0:
@@ -243,6 +316,7 @@ def run_blog_pipeline(cfg: AppConfig):
 
     print("📝 이번 글:", title_text)
     print("🖼️ 이미지 개수:", len(image_items))
+    _progress("에디터에 제목/본문/이미지 입력 중...")
     fill_title_body(
         driver,
         title_text,
@@ -254,6 +328,7 @@ def run_blog_pipeline(cfg: AppConfig):
     )
 
     if cfg.do_final_publish:
+        _progress("발행 단계 진행 중...")
         success = False
         last_exc = None
         last_fail_code = ""
@@ -288,6 +363,7 @@ def run_blog_pipeline(cfg: AppConfig):
                 except Exception:
                     last_shot = ""
                 print(f"❌ publish 재시도 {attempt}/{PUBLISH_MAX_RETRY} 실패 [{last_fail_code}] :", repr(e))
+                _progress(f"발행 재시도 {attempt}/{PUBLISH_MAX_RETRY} 실패: {last_fail_code}")
                 if attempt < PUBLISH_MAX_RETRY:
                     time.sleep(0.8 * attempt)
         if not success:
@@ -300,13 +376,18 @@ def run_blog_pipeline(cfg: AppConfig):
                 }
             )
             _append_stats_row(stats)
-            return
+            _save_outcome()
+            return dict(stats)
     else:
         stats["status"] = "draft_only"
         _append_stats_row(stats)
+        _save_outcome()
         print("✅ 이번 사이클 완료 (draft_only)")
-        return
+        return dict(stats)
 
     stats["status"] = "success"
     _append_stats_row(stats)
+    _save_outcome()
     print("✅ 이번 사이클 완료")
+    _progress("발행 완료 ✅")
+    return dict(stats)
