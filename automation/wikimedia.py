@@ -153,7 +153,14 @@ def fetch_wikimedia_images(cfg: AppConfig, topic: str, limit: int):
             license_name = _clean((meta.get("LicenseShortName") or {}).get("value")) or "Unknown"
             page_url = p.get("fullurl") or ii.get("descriptionurl") or ""
             caption = f"출처: Wikimedia Commons | 라이선스: {license_name} | 원문: {page_url}"
-            rows.append({"title": title, "image_url": image_url, "caption": caption})
+            rows.append(
+                {
+                    "title": title,
+                    "image_url": image_url,
+                    "source_url": page_url,
+                    "caption": caption,
+                }
+            )
             if len(rows) >= limit:
                 break
         if len(rows) >= limit:
@@ -173,5 +180,12 @@ def fetch_wikimedia_images(cfg: AppConfig, topic: str, limit: int):
                 f.write(raw)
         except Exception:
             continue
-        saved.append({"path": out, "caption": row["caption"]})
+        saved.append(
+            {
+                "path": out,
+                "image_url": row.get("image_url", ""),
+                "source_url": row.get("source_url", ""),
+                "caption": row["caption"],
+            }
+        )
     return saved

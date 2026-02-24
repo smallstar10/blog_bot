@@ -6,6 +6,11 @@ Wants=network-online.target
 [Service]
 Type=simple
 WorkingDirectory=/home/hyeonbin/blog_bot
+User=hyeonbin
+Group=hyeonbin
+Environment=HOME=/home/hyeonbin
+Environment=XDG_CACHE_HOME=/home/hyeonbin/.cache
+Environment=PLAYWRIGHT_BROWSERS_PATH=/home/hyeonbin/.cache/ms-playwright
 ExecStart=/home/hyeonbin/blog_bot/venv/bin/python /home/hyeonbin/blog_bot/16_blog_start.py
 Restart=on-failure
 RestartSec=5

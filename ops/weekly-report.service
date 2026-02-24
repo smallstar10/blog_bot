@@ -1,0 +1,10 @@
+[Unit]
+Description=Blog Bot Weekly Report Sender
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/hyeonbin/blog_bot
+EnvironmentFile=/home/hyeonbin/blog_bot/.env.blog_bot
+ExecStart=/home/hyeonbin/blog_bot/venv/bin/python /home/hyeonbin/blog_bot/ops/send_weekly_report.py

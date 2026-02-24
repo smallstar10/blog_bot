@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from collections import Counter
 
 from automation.config import AppConfig
+from automation.perf_loop import get_domain_weights
 
 
 # 운영 경로에서는 실시간 전용을 사용하고, 이 풀은 디버그/강제 fallback용으로만 유지
@@ -62,6 +63,17 @@ PERSON_RISK_KEYWORDS = [
 CLICKBAIT_KEYWORDS = ["충격", "경악", "실화", "난리", "대박", "폭망", "역대급", "XX", "헉"]
 
 SEARCH_INTENT_KEYWORDS = ["이유", "정리", "전망", "방법", "가이드", "비교", "체크", "핵심", "포인트"]
+GENERIC_TOPIC_WORDS = [
+    "다이어트",
+    "운동",
+    "건강",
+    "경제",
+    "재테크",
+    "여행",
+    "공부",
+    "취업",
+    "자기계발",
+]
 
 
 def _http_get(url: str, timeout_sec=12):
@@ -145,6 +157,18 @@ def _is_medium_risk_topic(topic: str):
     if " " not in t and len(t) <= 6:
         return True
     if any(k in t for k in PERSON_RISK_KEYWORDS):
+        return True
+    return False
+
+
+def _is_too_generic_topic(topic: str):
+    t = (topic or "").strip()
+    if not t:
+        return True
+    tokens = _tokenize(t)
+    if len(tokens) <= 1 and any(g in t for g in GENERIC_TOPIC_WORDS):
+        return True
+    if len(tokens) <= 2 and any(g == t for g in GENERIC_TOPIC_WORDS):
         return True
     return False
 
@@ -366,6 +390,7 @@ def _recent_domain_counts(history_rows, window):
 
 def _select_balanced_candidate(candidates, history_rows, cfg: AppConfig):
     domain_cnt = _recent_domain_counts(history_rows, cfg.topic_dedup_window)
+    domain_perf_weights = get_domain_weights(cfg)
     buckets = {}
     for c in candidates:
         d = c.get("domain", "misc")
@@ -380,6 +405,7 @@ def _select_balanced_candidate(candidates, history_rows, cfg: AppConfig):
     weighted_domains = []
     for d in buckets.keys():
         w = 1.0 / (1 + domain_cnt.get(d, 0))
+        w *= max(0.5, domain_perf_weights.get(d, 1.0))
         weighted_domains.append((d, w))
 
     domains, weights = zip(*weighted_domains)
@@ -460,6 +486,7 @@ def build_daily_topic_context(cfg: AppConfig):
         "non_korean": 0,
         "duplicate": 0,
         "low_score": 0,
+        "too_generic": 0,
     }
 
     source_errors = []
@@ -499,6 +526,9 @@ def build_daily_topic_context(cfg: AppConfig):
             continue
         if _is_medium_risk_topic(title):
             rejection_stats["risk_filtered"] += 1
+            continue
+        if _is_too_generic_topic(title):
+            rejection_stats["too_generic"] += 1
             continue
         if c.get("lang") == "mixed" and not _is_korean_heavy(title):
             rejection_stats["non_korean"] += 1

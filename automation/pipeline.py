@@ -2,6 +2,7 @@ import time
 import os
 import random
 import csv
+import re
 from datetime import datetime
 
 from automation.browser import (
@@ -135,6 +136,33 @@ def _append_stats_row(row: dict):
         writer.writerow({k: row.get(k, "") for k in headers})
 
 
+def _looks_already_published(driver, cfg: AppConfig):
+    try:
+        url = (driver.current_url or "").strip().lower()
+    except Exception:
+        url = ""
+
+    nid = (cfg.naver_id or "").strip().lower()
+    if nid and re.search(rf"blog\.naver\.com/{re.escape(nid)}/\d+", url):
+        return True
+    if ("postview.naver.com" in url or "postview.nhn" in url) and "blogid=" in url:
+        return True
+
+    try:
+        page = (driver.page_source or "").lower()
+    except Exception:
+        page = ""
+
+    if (
+        ("blog.naver.com" in url or "postview" in url)
+        and "redirect=write" not in url
+        and "btn_publish" not in page
+        and "발행 시간" not in page
+    ):
+        return True
+    return False
+
+
 def run_blog_pipeline(cfg: AppConfig, forced_topic: str | None = None, progress_callback=None):
     def _progress(msg: str):
         if not progress_callback:
@@ -199,6 +227,8 @@ def run_blog_pipeline(cfg: AppConfig, forced_topic: str | None = None, progress_
         forced_lang = _detect_language_mode_from_topic(forced_topic)
         topic_context = {
             "topic": forced_topic,
+            "input_title": forced_topic,
+            "preserve_input_title": True,
             "selected_domain": classify_domain(forced_topic),
             "language_mode": forced_lang,
             "candidates_count": 1,
@@ -325,6 +355,7 @@ def run_blog_pipeline(cfg: AppConfig, forced_topic: str | None = None, progress_
         insert_every=cfg.image_insert_every_paragraphs,
         internal_links=internal_links,
         cta_lines=cta_lines,
+        append_ai_disclosure=cfg.append_ai_disclosure,
     )
 
     if cfg.do_final_publish:
@@ -336,6 +367,10 @@ def run_blog_pipeline(cfg: AppConfig, forced_topic: str | None = None, progress_
         for attempt in range(1, PUBLISH_MAX_RETRY + 1):
             stats["publish_attempts"] = attempt
             try:
+                if _looks_already_published(driver, cfg):
+                    print(f"✅ 이미 발행된 상태 감지 (attempt {attempt}/{PUBLISH_MAX_RETRY})")
+                    success = True
+                    break
                 ok = open_publish_layer(driver)
                 driver.save_screenshot("AFTER_open_publish_layer.png")
                 if not ok:
@@ -355,6 +390,11 @@ def run_blog_pipeline(cfg: AppConfig, forced_topic: str | None = None, progress_
                 success = True
                 break
             except Exception as e:
+                if _looks_already_published(driver, cfg):
+                    print(f"✅ 예외 발생했지만 발행 완료 상태 확인 (attempt {attempt}/{PUBLISH_MAX_RETRY})")
+                    _progress(f"발행 판정 보정: 예외 후 발행 완료 상태 확인 (try {attempt})")
+                    success = True
+                    break
                 last_exc = e
                 last_fail_code = _classify_publish_fail(e)
                 last_shot = f"FAIL_publish_{last_fail_code}_try{attempt}.png"

@@ -80,7 +80,13 @@ def fetch_openverse_images(cfg: AppConfig, topic: str, limit: int):
         creator = r.get("creator") or "Unknown"
         license_name = r.get("license") or "Unknown"
         caption = f"출처: Openverse | 제작자: {creator} | 라이선스: {license_name} | 원문: {source}"
-        out_items.append({"path": path, "caption": caption})
+        out_items.append(
+            {
+                "path": path,
+                "image_url": image_url,
+                "source_url": source,
+                "caption": caption,
+            }
+        )
 
     return out_items
-

@@ -15,9 +15,25 @@ from automation.config import AppConfig
 
 
 def attach(cfg: AppConfig):
+    mode = os.getenv("CHROME_ATTACH_MODE", "debug").strip().lower()
+    service = Service(cfg.chromedriver_path)
+
+    if mode == "direct":
+        options = Options()
+        options.binary_location = "/usr/bin/chromium"
+        options.add_argument("--ozone-platform=x11")
+        options.add_argument("--user-data-dir=/tmp/chrome_debug")
+        options.add_argument("--no-first-run")
+        options.add_argument("--no-default-browser-check")
+        driver = webdriver.Chrome(service=service, options=options)
+        try:
+            driver.execute_cdp_cmd("Page.setInterceptFileChooserDialog", {"enabled": True})
+        except Exception:
+            pass
+        return driver
+
     options = Options()
     options.add_experimental_option("debuggerAddress", cfg.debugger_address)
-    service = Service(cfg.chromedriver_path)
     try:
         driver = webdriver.Chrome(service=service, options=options)
         # 파일 선택기를 브라우저 내부에서 인터셉트하여 OS 팝업으로 멈추는 현상 방지
@@ -57,7 +73,11 @@ def wait_editor_ready(driver):
     wait = WebDriverWait(driver, 15)
     wait.until(
         EC.presence_of_element_located(
-            (By.CSS_SELECTOR, "div.se-title-text, div.se-documentTitle, div.se-placeholder")
+            (
+                By.CSS_SELECTOR,
+                "div.se-title-text, div.se-documentTitle, div.se-placeholder, "
+                "div[contenteditable='true'][aria-label*='제목'], div[contenteditable='true'][data-placeholder*='제목']",
+            )
         )
     )
 
@@ -160,19 +180,45 @@ def _try_insert_image_by_clipboard(driver, abs_path):
 
 
 def _focus_editor_body(driver):
-    candidates = [
+    # 본문 "끝"에 포커스를 두기 위해 마지막에 보이는 텍스트 컴포넌트를 우선 클릭
+    selectors = [
         "div.se-component.se-text.se-l-default",
         "div.se-component-content",
         "div.se-main-container",
     ]
-    for sel in candidates:
+    for sel in selectors:
         try:
-            el = driver.find_element(By.CSS_SELECTOR, sel)
-            ActionChains(driver).move_to_element(el).click().perform()
-            return True
+            elems = driver.find_elements(By.CSS_SELECTOR, sel)
+            for el in reversed(elems):
+                if not el.is_displayed():
+                    continue
+                driver.execute_script("arguments[0].scrollIntoView({block:'end'});", el)
+                ActionChains(driver).move_to_element(el).click().perform()
+                try:
+                    ActionChains(driver).key_down(Keys.CONTROL).send_keys(Keys.END).key_up(Keys.CONTROL).perform()
+                except Exception:
+                    pass
+                return True
         except Exception:
             pass
     return False
+
+
+def _move_caret_to_end(driver):
+    """
+    에디터 중간 클릭으로 커서가 튀는 문제를 줄이기 위해
+    클릭 최소화 + Ctrl+End로 문서 끝 커서를 강제한다.
+    """
+    try:
+        _focus_editor_body(driver)
+    except Exception:
+        pass
+    try:
+        ActionChains(driver).key_down(Keys.CONTROL).send_keys(Keys.END).key_up(Keys.CONTROL).perform()
+        time.sleep(0.04)
+        ActionChains(driver).key_down(Keys.CONTROL).send_keys(Keys.END).key_up(Keys.CONTROL).perform()
+    except Exception:
+        pass
 
 
 def _normalize_image_items(image_paths):
@@ -209,32 +255,75 @@ def fill_title_body(
     insert_every=2,
     internal_links=None,
     cta_lines=None,
+    append_ai_disclosure=True,
 ):
     actions = ActionChains(driver)
     wait = WebDriverWait(driver, 20)
 
     title_candidates = [
         "div.se-title-text",
+        "div.se-title-text[contenteditable='true']",
         "div.se-component.se-documentTitle",
         "div.se-documentTitle",
         "div.se-placeholder",
+        "div[contenteditable='true'][aria-label*='제목']",
+        "div[contenteditable='true'][data-placeholder*='제목']",
+        "div[contenteditable='true'][placeholder*='제목']",
+    ]
+    title_xpath_candidates = [
+        "//*[@contenteditable='true' and contains(@aria-label,'제목')]",
+        "//*[@contenteditable='true' and contains(@data-placeholder,'제목')]",
+        "//*[@contenteditable='true' and contains(@placeholder,'제목')]",
+        "//*[contains(@class,'se-documentTitle')]//*[@contenteditable='true']",
     ]
     title_el = None
     for sel in title_candidates:
         try:
-            title_el = wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, sel)))
-            actions.move_to_element(title_el).click().perform()
+            elems = driver.find_elements(By.CSS_SELECTOR, sel)
+            elems = [x for x in elems if x.is_displayed()]
+            if not elems:
+                continue
+            title_el = elems[0]
+            driver.execute_script("arguments[0].scrollIntoView({block:'center'});", title_el)
+            try:
+                actions.move_to_element(title_el).click().perform()
+            except Exception:
+                driver.execute_script("arguments[0].click();", title_el)
             time.sleep(0.05)
             break
         except Exception:
             title_el = None
     if not title_el:
+        for xp in title_xpath_candidates:
+            try:
+                elems = driver.find_elements(By.XPATH, xp)
+                elems = [x for x in elems if x.is_displayed()]
+                if not elems:
+                    continue
+                title_el = elems[0]
+                driver.execute_script("arguments[0].scrollIntoView({block:'center'});", title_el)
+                try:
+                    actions.move_to_element(title_el).click().perform()
+                except Exception:
+                    driver.execute_script("arguments[0].click();", title_el)
+                time.sleep(0.05)
+                break
+            except Exception:
+                title_el = None
+    if not title_el:
         raise RuntimeError("제목 영역 못 찾음")
 
-    actions.key_down(Keys.CONTROL).send_keys("a").key_up(Keys.CONTROL).perform()
-    actions.send_keys(Keys.BACKSPACE).perform()
+    try:
+        title_el.send_keys(Keys.CONTROL, "a")
+        title_el.send_keys(Keys.BACKSPACE)
+    except Exception:
+        actions.key_down(Keys.CONTROL).send_keys("a").key_up(Keys.CONTROL).perform()
+        actions.send_keys(Keys.BACKSPACE).perform()
     time.sleep(0.03)
-    actions.send_keys(title_text).perform()
+    try:
+        title_el.send_keys(title_text)
+    except Exception:
+        actions.send_keys(title_text).perform()
     time.sleep(0.1)
 
     actions.send_keys(Keys.TAB).perform()
@@ -283,29 +372,46 @@ def fill_title_body(
 
     # 3) 출처는 이미지 아래에서 한 번에 정리
     if source_lines:
+        _move_caret_to_end(driver)
+        actions.send_keys(Keys.ENTER).perform()
+        actions.send_keys(Keys.ENTER).perform()
+        time.sleep(0.05)
         actions.send_keys("이미지 출처").perform()
         actions.send_keys(Keys.ENTER).perform()
-        for i, s in enumerate(source_lines, start=1):
-            actions.send_keys(f"{i}. {s}\n").perform()
+        for s in source_lines:
+            # 번호/하이픈 리스트 자동서식 충돌을 피하려고 기호 문장으로 고정
+            actions.send_keys(f"▣ {s}").perform()
             actions.send_keys(Keys.ENTER).perform()
         actions.send_keys(Keys.ENTER).perform()
 
     # 4) 내부 링크 섹션
     if internal_links:
+        _move_caret_to_end(driver)
+        actions.send_keys(Keys.ENTER).perform()
         actions.send_keys(Keys.ENTER).perform()
         actions.send_keys("함께 보면 좋은 글").perform()
         actions.send_keys(Keys.ENTER).perform()
-        for i, item in enumerate(internal_links, start=1):
+        actions.send_keys(Keys.ENTER).perform()
+        time.sleep(0.08)
+        for item in internal_links:
             title = (item.get("title") or "").strip()
             url = (item.get("url") or "").strip()
             if not url:
                 continue
-            line = f"{i}. {title} - {url}" if title else f"{i}. {url}"
-            actions.send_keys(line).perform()
+            # 번호/목록 자동서식을 피하려고 기호 + 제목/URL 두 줄로 고정한다.
+            line_title = f"▣ {title}" if title else "▣ 관련 링크"
+            actions.send_keys(line_title).perform()
             actions.send_keys(Keys.ENTER).perform()
+            time.sleep(0.05)
+            actions.send_keys(f"링크: {url}").perform()
+            actions.send_keys(Keys.ENTER).perform()
+            actions.send_keys(Keys.ENTER).perform()
+            time.sleep(0.06)
 
     # 5) CTA 섹션
     if cta_lines:
+        _move_caret_to_end(driver)
+        actions.send_keys(Keys.ENTER).perform()
         actions.send_keys(Keys.ENTER).perform()
         actions.send_keys("더 많은 자료 보기").perform()
         actions.send_keys(Keys.ENTER).perform()
@@ -313,9 +419,13 @@ def fill_title_body(
             actions.send_keys(line).perform()
             actions.send_keys(Keys.ENTER).perform()
 
-    # 6) 고정 문구를 본문 마지막에 항상 추가
-    actions.send_keys("이 블로그 글은 AI 자동 봇에 의하여 작성되었습니다.").perform()
-    actions.send_keys(Keys.ENTER).perform()
+    # 6) 고정 문구는 옵션으로 마지막에만 추가
+    if append_ai_disclosure:
+        _move_caret_to_end(driver)
+        actions.send_keys(Keys.ENTER).perform()
+        actions.send_keys(Keys.ENTER).perform()
+        actions.send_keys("이 블로그 글은 AI 자동 봇에 의하여 작성되었습니다.").perform()
+        actions.send_keys(Keys.ENTER).perform()
 
 
 def open_publish_layer(driver):

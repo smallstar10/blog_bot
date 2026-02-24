@@ -31,3 +31,6 @@ data/
 
 # Temporary backups
 _backup_*/
+
+# Archive temp/secrets
+process_archive/*/temp/

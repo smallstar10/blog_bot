@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import os
 import re
 import urllib.parse
@@ -83,6 +84,8 @@ def fetch_web_images_with_sources(cfg: AppConfig, topic: str, limit: int):
             out.append(
                 {
                     "path": path,
+                    "image_url": img,
+                    "source_url": f"https://ko.wikipedia.org/wiki/{urllib.parse.quote(query.replace(' ', '_'))}",
                     "caption": f"출처: Wikipedia 요약 이미지 | 원문: https://ko.wikipedia.org/wiki/{urllib.parse.quote(query.replace(' ', '_'))}",
                 }
             )
@@ -114,6 +117,13 @@ def fetch_web_images_with_sources(cfg: AppConfig, topic: str, limit: int):
             continue
 
         caption = f"출처: 웹 검색(원문 링크) | 원문: {page} | 이미지: {image_url}"
-        out.append({"path": path, "caption": caption})
+        out.append(
+            {
+                "path": path,
+                "image_url": image_url,
+                "source_url": page,
+                "caption": caption,
+            }
+        )
 
     return out

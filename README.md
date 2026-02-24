@@ -1,10 +1,11 @@
 # blog_bot
 
-네이버 블로그 자동 발행 봇입니다.  
+네이버 + 티스토리 자동 발행 봇입니다.  
 라즈베리파이에서 1일 3회(08/11/15시, 랜덤 분/초) 실행되며, 결과를 텔레그램으로 전송합니다.
 
 ## 핵심 기능
 - 주제 수집 + 본문 생성 + 이미지 삽입 + 발행 자동화
+- 한 사이클에서 `네이버 -> 티스토리` 순서로 연속 발행(환경변수로 개별 on/off)
 - 발행 단계 재시도/실패코드 기록 (`reports/stats.csv`)
 - 텔레그램 알림
   - 발행 성공/초안/실패 실시간 알림
@@ -43,6 +44,13 @@ sudo chmod 600 /etc/260213_blog/telegram.env
 cd /home/hyeonbin/blog_bot
 source venv/bin/activate
 python 16_blog_start.py
+```
+
+채널 on/off 설정(`.env.blog_bot`):
+```bash
+PUBLISH_NAVER=true
+PUBLISH_TISTORY=true
+TISTORY_DAILY_CATEGORY=일상
 ```
 
 알림 모듈 단독 테스트:

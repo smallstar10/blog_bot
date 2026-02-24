@@ -56,6 +56,21 @@ class AppConfig:
     cta_template_url: str = ""
     cta_contact_url: str = ""
     category_map: str = "생활:생활,경제:경제,건강:건강,커리어:커리어,여행:여행,문화:문화,테크:IT,스포츠:스포츠"
+    post_outcome_path: str = "/home/hyeonbin/blog_bot/data/post_outcomes.jsonl"
+    adaptive_window: int = 100
+    adaptive_min_samples: int = 8
+    adaptive_weight_strength: float = 0.6
+    append_ai_disclosure: bool = True
+    publish_naver: bool = True
+    publish_tistory: bool = True
+    tistory_daily_blog_name: str = "runforus"
+    tistory_daily_storage_state_path: str = "/home/hyeonbin/2602_affiliate/secrets/tistory_storage_state.json"
+    tistory_daily_category: str = "일상"
+    tistory_daily_category_required: bool = True
+    tistory_daily_visibility: str = "public"
+    tistory_daily_headless: bool = True
+    tistory_daily_publisher_root: str = "/home/hyeonbin/2602_affiliate"
+    tistory_daily_avoid_same_topic: bool = True
 
     @property
     def google_api_key(self) -> str:
@@ -204,10 +219,81 @@ def load_config() -> AppConfig:
     env_internal_link_count = os.getenv("INTERNAL_LINK_COUNT", "").strip()
     if env_internal_link_count.isdigit():
         cfg.internal_link_count = max(0, int(env_internal_link_count))
+    env_ai_disclosure = os.getenv("APPEND_AI_DISCLOSURE", "").strip().lower()
+    if env_ai_disclosure in {"1", "true", "yes"}:
+        cfg.append_ai_disclosure = True
+    if env_ai_disclosure in {"0", "false", "no"}:
+        cfg.append_ai_disclosure = False
+
+    env_publish_naver = os.getenv("PUBLISH_NAVER", "").strip().lower()
+    if env_publish_naver in {"1", "true", "yes"}:
+        cfg.publish_naver = True
+    if env_publish_naver in {"0", "false", "no"}:
+        cfg.publish_naver = False
+
+    env_publish_tistory = os.getenv("PUBLISH_TISTORY", "").strip().lower()
+    if env_publish_tistory in {"1", "true", "yes"}:
+        cfg.publish_tistory = True
+    if env_publish_tistory in {"0", "false", "no"}:
+        cfg.publish_tistory = False
+
+    env_tistory_blog = os.getenv("TISTORY_DAILY_BLOG_NAME", "").strip()
+    if env_tistory_blog:
+        cfg.tistory_daily_blog_name = env_tistory_blog
+
+    env_tistory_state = os.getenv("TISTORY_DAILY_STORAGE_STATE_PATH", "").strip()
+    if env_tistory_state:
+        cfg.tistory_daily_storage_state_path = env_tistory_state
+
+    env_tistory_category = os.getenv("TISTORY_DAILY_CATEGORY", "").strip()
+    if env_tistory_category:
+        cfg.tistory_daily_category = env_tistory_category
+
+    env_tistory_category_required = os.getenv("TISTORY_DAILY_CATEGORY_REQUIRED", "").strip().lower()
+    if env_tistory_category_required in {"1", "true", "yes"}:
+        cfg.tistory_daily_category_required = True
+    if env_tistory_category_required in {"0", "false", "no"}:
+        cfg.tistory_daily_category_required = False
+
+    env_tistory_visibility = os.getenv("TISTORY_DAILY_VISIBILITY", "").strip().lower()
+    if env_tistory_visibility in {"public", "protect", "private"}:
+        cfg.tistory_daily_visibility = env_tistory_visibility
+
+    env_tistory_headless = os.getenv("TISTORY_DAILY_HEADLESS", "").strip().lower()
+    if env_tistory_headless in {"1", "true", "yes"}:
+        cfg.tistory_daily_headless = True
+    if env_tistory_headless in {"0", "false", "no"}:
+        cfg.tistory_daily_headless = False
+
+    env_tistory_root = os.getenv("TISTORY_DAILY_PUBLISHER_ROOT", "").strip()
+    if env_tistory_root:
+        cfg.tistory_daily_publisher_root = env_tistory_root
+
+    env_tistory_avoid = os.getenv("TISTORY_DAILY_AVOID_SAME_TOPIC", "").strip().lower()
+    if env_tistory_avoid in {"1", "true", "yes"}:
+        cfg.tistory_daily_avoid_same_topic = True
+    if env_tistory_avoid in {"0", "false", "no"}:
+        cfg.tistory_daily_avoid_same_topic = False
+
     cfg.cta_youtube_url = os.getenv("CTA_YOUTUBE_URL", "").strip()
     cfg.cta_template_url = os.getenv("CTA_TEMPLATE_URL", "").strip()
     cfg.cta_contact_url = os.getenv("CTA_CONTACT_URL", "").strip()
     env_category_map = os.getenv("CATEGORY_MAP", "").strip()
     if env_category_map:
         cfg.category_map = env_category_map
+    env_outcome_path = os.getenv("POST_OUTCOME_PATH", "").strip()
+    if env_outcome_path:
+        cfg.post_outcome_path = env_outcome_path
+    env_adaptive_window = os.getenv("ADAPTIVE_WINDOW", "").strip()
+    if env_adaptive_window.isdigit():
+        cfg.adaptive_window = max(20, int(env_adaptive_window))
+    env_adaptive_min = os.getenv("ADAPTIVE_MIN_SAMPLES", "").strip()
+    if env_adaptive_min.isdigit():
+        cfg.adaptive_min_samples = max(3, int(env_adaptive_min))
+    env_strength = os.getenv("ADAPTIVE_WEIGHT_STRENGTH", "").strip()
+    if env_strength:
+        try:
+            cfg.adaptive_weight_strength = min(1.5, max(0.0, float(env_strength)))
+        except ValueError:
+            pass
     return cfg

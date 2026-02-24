@@ -5,6 +5,7 @@ import re
 import urllib.request
 
 from automation.config import AppConfig
+from automation.perf_loop import get_style_weights
 
 
 STYLE_PRESETS = [
@@ -110,11 +111,18 @@ def _choose_style_from_signals(signals):
     return next(x for x in STYLE_PRESETS if x["name"] == "analysis_brief")
 
 
+def _weighted_style_pick(cfg: AppConfig):
+    weights = get_style_weights(cfg)
+    candidates = STYLE_PRESETS[:]
+    vals = [max(0.5, weights.get(x["name"], 1.0)) for x in candidates]
+    return random.choices(candidates, weights=vals, k=1)[0]
+
+
 def build_style_context(cfg: AppConfig, topic_context: dict):
     cycle = _next_cycle_index(cfg)
     enabled = cfg.style_benchmark_enabled and (cycle % cfg.style_benchmark_every_cycles == 0)
     if not enabled:
-        preset = random.choice(STYLE_PRESETS)
+        preset = _weighted_style_pick(cfg)
         return {
             "cycle": cycle,
             "benchmark_used": False,
